@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 import { delimiter, isAbsolute, normalize, resolve } from "node:path";
 import { CliError, expandHome, type ModelPreset } from "./config.ts";
 
+export type GenerationMode = "text" | "edit";
+
 export interface ExecutableResolution {
   configured: string;
   candidate: string;
@@ -14,7 +16,9 @@ export interface ExecutableResolution {
 export interface MfluxArgumentInput {
   modelPath: string;
   baseModel: string;
-  inputPath: string;
+  mode?: GenerationMode;
+  inputPath?: string;
+  inputPaths?: string[];
   prompt: string;
   width: number;
   height: number;
@@ -24,6 +28,8 @@ export interface MfluxArgumentInput {
   lowRam: boolean;
   makeConf: boolean;
   outputFilename: string;
+  lora?: Array<{ path: string; scale?: number }>;
+  quantize?: number | string | null;
 }
 
 export interface FilteredEnvironment {
@@ -43,9 +49,17 @@ export function resolveMfluxExecutable(
   modelPreset: ModelPreset,
   env: NodeJS.ProcessEnv,
   cwd: string,
+  mode: GenerationMode = "edit",
 ): ExecutableResolution {
-  const environmentOverride = env.FLUX_WORKFLOW_MFLUX_BIN?.trim();
-  const configured = environmentOverride || modelPreset.command;
+  const modeOverride = (
+    mode === "text"
+      ? env.FLUX_WORKFLOW_MFLUX_TEXT_BIN
+      : env.FLUX_WORKFLOW_MFLUX_EDIT_BIN
+  )?.trim();
+  const legacyOverride = env.FLUX_WORKFLOW_MFLUX_BIN?.trim();
+  const environmentOverride = modeOverride || legacyOverride;
+  const configured =
+    environmentOverride || (mode === "text" ? modelPreset.textCommand : modelPreset.command);
   const source = environmentOverride ? "environment" : "model";
   const pathLike = configured.includes("/") || configured.includes("\\") || isAbsolute(configured);
 
@@ -79,19 +93,32 @@ export function assertMfluxExecutable(resolution: ExecutableResolution): void {
 
   throw new CliError(
     `MFLUX executable is not runnable: ${resolution.candidate}. ` +
-      "Set FLUX_WORKFLOW_MFLUX_BIN to the executable in your MFLUX virtual environment " +
-      "(for example, the virtualenv bin directory's mflux-generate-flux2-edit), or add it to PATH.",
+      "Set FLUX_WORKFLOW_MFLUX_TEXT_BIN or FLUX_WORKFLOW_MFLUX_EDIT_BIN to the matching executable " +
+      "in your MFLUX virtual environment (or use FLUX_WORKFLOW_MFLUX_BIN for both), or add it to PATH.",
   );
 }
 
 export function buildMfluxArgv(input: MfluxArgumentInput): string[] {
+  const inputPaths = input.inputPaths ?? (input.inputPath ? [input.inputPath] : []);
+  const mode = input.mode ?? (inputPaths.length > 0 ? "edit" : "text");
+  if (mode === "edit" && inputPaths.length === 0) {
+    throw new CliError("图生图 / 多参考编辑模式至少需要一个输入图片。");
+  }
+
   const argv = [
     "--model",
     input.modelPath,
     "--base-model",
     input.baseModel,
-    "--image-paths",
-    input.inputPath,
+  ];
+
+  if (input.quantize !== undefined && input.quantize !== null) {
+    argv.push("--quantize", String(input.quantize));
+  }
+  if (mode === "edit") {
+    argv.push("--image-paths", ...inputPaths);
+  }
+  argv.push(
     "--prompt",
     input.prompt,
     "--width",
@@ -104,7 +131,14 @@ export function buildMfluxArgv(input: MfluxArgumentInput): string[] {
     formatGuidance(input.guidance),
     "--seed",
     String(input.seed),
-  ];
+  );
+
+  for (const lora of input.lora ?? []) {
+    argv.push("--lora", lora.path);
+    if (lora.scale !== undefined) {
+      argv.push(formatScale(lora.scale));
+    }
+  }
 
   if (input.lowRam) {
     argv.push("--low-ram");
@@ -282,5 +316,9 @@ function isTruthy(value: string | undefined): boolean {
 }
 
 function formatGuidance(value: number): string {
+  return Number.isInteger(value) ? value.toFixed(1) : String(value);
+}
+
+function formatScale(value: number): string {
   return Number.isInteger(value) ? value.toFixed(1) : String(value);
 }

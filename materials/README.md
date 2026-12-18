@@ -12,5 +12,5 @@ Only this README is tracked. All other material files and subdirectories, includ
 Example:
 
 ```bash
-bun run cli generate --style ghibli --input materials/source/original-photo.png --name ghibli-test
+bun run cli gen --style ghibli --input materials/source/original-photo.png --name ghibli-test
 ```

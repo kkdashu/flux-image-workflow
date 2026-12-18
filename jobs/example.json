@@ -1,16 +1,17 @@
 {
+  "defaults": {
+    "style": "cartoon",
+    "seed": 42
+  },
   "jobs": [
     {
-      "style": "cartoon",
-      "input": "materials/source/original-photo.png",
-      "name": "cartoon-test",
-      "seed": 42
+      "prompt": "A quiet lantern-lit street after rain",
+      "name": "text-example"
     },
     {
       "style": "ghibli",
       "input": "materials/source/original-photo.png",
       "name": "ghibli-test",
-      "seed": 42,
       "steps": 4,
       "guidance": 1.0
     }

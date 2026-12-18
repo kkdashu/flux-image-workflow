@@ -3,6 +3,12 @@ import { copyFile, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { CliError, errorMessage, type CommandContext } from "../lib/config.ts";
 import {
+  hasHelp,
+  helpOption,
+  parseOptions,
+  requireOnePositional,
+} from "../lib/args.ts";
+import {
   pathExists,
   regularFileSize,
   resolveRunDirectory,
@@ -15,6 +21,7 @@ import {
   type ApprovalRecord,
   type RunArtifact,
 } from "../lib/manifest.ts";
+import { printApproveHelp } from "../lib/help.ts";
 
 interface ApproveOptions {
   runId: string;
@@ -25,7 +32,19 @@ export async function approveCommand(
   args: string[],
   context: CommandContext,
 ): Promise<number> {
-  const options = parseApproveArgs(args);
+  const parsed = parseOptions(
+    args,
+    [{ name: "note", kind: "value", valueName: "text" }, helpOption()],
+    "approve ",
+  );
+  if (hasHelp(parsed)) {
+    printApproveHelp(context);
+    return 0;
+  }
+  const options: ApproveOptions = {
+    runId: requireOnePositional(parsed, "approve "),
+    note: parsed.values.note?.trim() || null,
+  };
   const runDir = await resolveRunDirectory(context.projectRoot, options.runId);
   const artifactPath = join(runDir, "artifact.json");
   const artifact = await readManifest<RunArtifact>(artifactPath, "artifact manifest");
@@ -80,7 +99,7 @@ export async function approveCommand(
     await copyFile(artifactPath, join(approvalDir, "artifact.json"), constants.COPYFILE_EXCL);
 
     const approval: ApprovalRecord = {
-      schemaVersion: 1,
+      schemaVersion: artifact.schemaVersion === 2 ? 2 : 1,
       approvedAt: new Date().toISOString(),
       runId: options.runId,
       replayedFrom: artifact.replayedFrom,
@@ -100,49 +119,6 @@ export async function approveCommand(
   context.stdout(`Output: ${join(approvalDir, basename(sourceOutputPath))}\n`);
   context.stdout(`Approval record: ${join(approvalDir, "approval.json")}\n`);
   return 0;
-}
-
-function parseApproveArgs(args: string[]): ApproveOptions {
-  let runId: string | null = null;
-  let note: string | null = null;
-  let noteProvided = false;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const argument = args[index];
-    if (argument === undefined) {
-      continue;
-    }
-    if (argument === "--note" || argument.startsWith("--note=")) {
-      if (noteProvided) {
-        throw new CliError("Approve option was provided more than once: --note");
-      }
-      const inlineValue = argument.startsWith("--note=")
-        ? argument.slice("--note=".length)
-        : undefined;
-      const value = inlineValue ?? args[index + 1];
-      if (value === undefined) {
-        throw new CliError("Missing value for approve option: --note");
-      }
-      if (inlineValue === undefined) {
-        index += 1;
-      }
-      noteProvided = true;
-      note = value.trim() || null;
-      continue;
-    }
-    if (argument.startsWith("-")) {
-      throw new CliError(`Unknown approve option: ${argument}`);
-    }
-    if (runId !== null) {
-      throw new CliError(`Unexpected argument for approve: ${argument}`);
-    }
-    runId = argument;
-  }
-
-  if (!runId) {
-    throw new CliError("Usage: bun run cli approve <run-id> [--note <text>]");
-  }
-  return { runId, note };
 }
 
 function isAlreadyExists(error: unknown): boolean {

@@ -2,6 +2,7 @@
   "id": "flux2-klein-4b-q4",
   "name": "FLUX.2 Klein 4B Q4 local model",
   "command": "mflux-generate-flux2-edit",
+  "textCommand": "mflux-generate-flux2",
   "model": "models/flux2-klein-4b-q4",
   "baseModel": "flux2-klein-4b",
   "steps": 4,

@@ -3,16 +3,40 @@ import {
   CliError,
   createContext,
   errorMessage,
-  listStylePresets,
-  loadStylePreset,
   type CommandContext,
 } from "./lib/config.ts";
+import {
+  printApproveHelp,
+  printBatchHelp,
+  printCharacterHelp,
+  printCharacterListHelp,
+  printCharacterNewHelp,
+  printCharacterShowHelp,
+  printCharacterValidateHelp,
+  printDoctorHelp,
+  printGalleryHelp,
+  printGenHelp,
+  printReplayHelp,
+  printRunCleanHelp,
+  printRunDiffHelp,
+  printRunHelp,
+  printRunListHelp,
+  printRunShowHelp,
+  printStyleHelp,
+  printStyleListHelp,
+  printStyleShowHelp,
+  printTopHelp,
+  topHelpText,
+} from "./lib/help.ts";
 import { approveCommand } from "./commands/approve.ts";
 import { batchCommand } from "./commands/batch.ts";
+import { characterCommand } from "./commands/character.ts";
 import { doctorCommand } from "./commands/doctor.ts";
-import { generateCommand } from "./commands/generate.ts";
+import { galleryCommand } from "./commands/gallery.ts";
+import { runGenerateWithHelp } from "./commands/generate.ts";
 import { replayCommand } from "./commands/replay.ts";
-import { runShowCommand } from "./commands/run-show.ts";
+import { runCommand } from "./commands/run.ts";
+import { styleCommand } from "./commands/style.ts";
 
 export async function runCli(
   args: string[],
@@ -31,94 +55,120 @@ export async function runCli(
 }
 
 async function dispatch(args: string[], context: CommandContext): Promise<number> {
-  if (args.length === 0 || args[0] === "--help" || args[0] === "-h" || args[0] === "help") {
-    printUsage(context);
+  if (
+    args.length === 0 ||
+    args[0] === "--help" ||
+    args[0] === "-h" ||
+    args[0] === "help"
+  ) {
+    if (args[0] === "help" && args.length > 1) {
+      return await dispatchHelp(args.slice(1), context);
+    }
+    printTopHelp(context);
     return 0;
   }
 
-  const command = args[0];
+  const command = args[0]!;
   const rest = args.slice(1);
-
   switch (command) {
+    case "gen":
+    case "generate":
+      return await runGenerateWithHelp(rest, context);
     case "doctor":
       return await doctorCommand(rest, context);
     case "style":
       return await styleCommand(rest, context);
-    case "generate":
-      return await generateCommand(rest, context);
+    case "character":
+      return await characterCommand(rest, context);
     case "batch":
       return await batchCommand(rest, context);
     case "run":
-      if (rest[0] !== "show") {
-        throw new CliError("Usage: bun run cli run show <run-id>");
-      }
-      return await runShowCommand(rest.slice(1), context);
+      return await runCommand(rest, context);
     case "replay":
       return await replayCommand(rest, context);
     case "approve":
       return await approveCommand(rest, context);
+    case "gallery":
+      return await galleryCommand(rest, context);
     default:
-      throw new CliError(`Unknown command "${command}". Run "bun run cli --help" for usage.`);
+      throw new CliError(
+        `未知命令 "${command}"。\n\n${topHelpText()}`,
+      );
   }
 }
 
-async function styleCommand(args: string[], context: CommandContext): Promise<number> {
-  const action = args[0];
-  if (action === "list") {
-    if (args.length > 1) {
-      throw new CliError(`Unexpected argument for style list: ${args[1]}`);
-    }
-    const styles = listStylePresets(context.projectRoot);
-    context.stdout("Available styles:\n");
-    for (const record of styles) {
-      context.stdout(`- ${record.preset.id}: ${record.preset.name} - ${record.preset.description}\n`);
+async function dispatchHelp(
+  args: string[],
+  context: CommandContext,
+): Promise<number> {
+  const [command, subcommand] = args;
+  if (!command) {
+    printTopHelp(context);
+    return 0;
+  }
+  if (command === "gen" || command === "generate") {
+    printGenHelp(context);
+    return 0;
+  }
+  if (command === "doctor") {
+    printDoctorHelp(context);
+    return 0;
+  }
+  if (command === "style") {
+    if (subcommand === "list") {
+      printStyleListHelp(context);
+    } else if (subcommand === "show") {
+      printStyleShowHelp(context);
+    } else {
+      printStyleHelp(context);
     }
     return 0;
   }
-
-  if (action === "show") {
-    if (args.length < 2) {
-      throw new CliError("Usage: bun run cli style show <style-id>");
+  if (command === "character") {
+    if (subcommand === "list") {
+      printCharacterListHelp(context);
+    } else if (subcommand === "show") {
+      printCharacterShowHelp(context);
+    } else if (subcommand === "validate") {
+      printCharacterValidateHelp(context);
+    } else if (subcommand === "new") {
+      printCharacterNewHelp(context);
+    } else {
+      printCharacterHelp(context);
     }
-    if (args.length > 2) {
-      throw new CliError(`Unexpected argument for style show: ${args[2]}`);
-    }
-    const styleId = args[1];
-    if (!styleId) {
-      throw new CliError("Usage: bun run cli style show <style-id>");
-    }
-    const record = loadStylePreset(context.projectRoot, styleId);
-    context.stdout(`${JSON.stringify(record.preset, null, 2)}\n`);
     return 0;
   }
-
-  throw new CliError("Usage: bun run cli style <list|show> [style-id]");
-}
-
-function printUsage(context: CommandContext): void {
-  context.stdout(
-    [
-      "FLUX image workflow CLI",
-      "",
-      "Usage:",
-      "  bun run cli doctor",
-      "  bun run cli style list",
-      "  bun run cli style show <style-id>",
-      "  bun run cli generate --style <id> --input <path> --name <slug> [--seed 42] [--width 1024] [--height 1344] [--steps 4] [--guidance 1.0] [--model <id>] [--instruction <text>] [--dry-run]",
-      "  bun run cli batch <jobs.json>",
-      "  bun run cli run show <run-id>",
-      "  bun run cli replay <run-id> [--dry-run]",
-      "  bun run cli approve <run-id> [--note <text>]",
-      "",
-      "Environment:",
-      "  FLUX_WORKFLOW_MFLUX_BIN       Override the MFLUX executable",
-      "  FLUX_WORKFLOW_MODEL_DIR       Override the local model directory",
-      "  FLUX_WORKFLOW_DISABLE_PRESET_ENV=1  Do not apply preset environment defaults",
-      "",
-      "Run `bun run cli generate ... --dry-run` to inspect exact argv without writing or running MFLUX.",
-      "",
-    ].join("\n"),
-  );
+  if (command === "batch") {
+    printBatchHelp(context);
+    return 0;
+  }
+  if (command === "run") {
+    if (subcommand === "show") {
+      printRunShowHelp(context);
+    } else if (subcommand === "list") {
+      printRunListHelp(context);
+    } else if (subcommand === "diff") {
+      printRunDiffHelp(context);
+    } else if (subcommand === "clean") {
+      printRunCleanHelp(context);
+    } else {
+      printRunHelp(context);
+    }
+    return 0;
+  }
+  if (command === "replay") {
+    printReplayHelp(context);
+    return 0;
+  }
+  if (command === "approve") {
+    printApproveHelp(context);
+    return 0;
+  }
+  if (command === "gallery") {
+    printGalleryHelp(context);
+    return 0;
+  }
+  throw new CliError(`未知帮助主题 "${command}"。\n\n${topHelpText()}`);
 }
 
 if (import.meta.main) {

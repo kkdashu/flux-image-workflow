@@ -23,6 +23,18 @@ export function validateSlug(name: string): void {
   }
 }
 
+export function slugifyName(value: string, maxLength = 48): string | null {
+  const slug = value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, maxLength)
+    .replace(/-+$/g, "");
+  return slug || null;
+}
+
 export function validateRunId(runId: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) {
     throw new CliError(`Invalid run id "${runId}".`);

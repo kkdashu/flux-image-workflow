@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_MODEL_ID = "flux2-klein-4b-q4";
+export const DEFAULT_STYLE_ID = "cartoon";
 export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 export class CliError extends Error {
@@ -42,6 +43,7 @@ export interface ModelPreset {
   id: string;
   name: string;
   command: string;
+  textCommand: string;
   model: string;
   baseModel: string;
   steps: number;
@@ -56,6 +58,58 @@ export interface StylePreset {
   name: string;
   description: string;
   prompt: string;
+}
+
+export interface GenerationDefaultsPreset {
+  model?: string;
+  size?: "portrait" | "landscape" | "square";
+  width?: number;
+  height?: number;
+  seed?: number;
+  steps?: number;
+  guidance?: number;
+}
+
+export interface CharacterConfig {
+  id: string;
+  name: string;
+  identityPrompt: string;
+  defaultStyle: string | null;
+  references: string[];
+  defaults: GenerationDefaultsPreset;
+  lora: string[];
+}
+
+export interface CharacterRecord {
+  character: CharacterConfig;
+  projectRoot: string;
+  absolutePath: string;
+  relativePath: string;
+  directory: string;
+  referencePaths: string[];
+}
+
+export interface RecipePreset {
+  id: string;
+  name: string;
+  description: string;
+  style: string | null;
+  character: string | null;
+  prompt: string | null;
+  scene: string | null;
+  action: string | null;
+  emotion: string | null;
+  camera: string | null;
+  instruction: string | null;
+  inputs: string[];
+  defaults: GenerationDefaultsPreset;
+  lora: string[];
+}
+
+export interface RecipeRecord {
+  recipe: RecipePreset;
+  absolutePath: string;
+  relativePath: string;
 }
 
 export interface PresetRecord<T> {
@@ -149,6 +203,10 @@ export function loadModelPreset(
     id: requiredString(data, "id", relativePath),
     name: requiredString(data, "name", relativePath),
     command: requiredString(data, "command", relativePath),
+    textCommand:
+      data.textCommand === undefined
+        ? "mflux-generate-flux2"
+        : requiredString(data, "textCommand", relativePath),
     model: requiredString(data, "model", relativePath),
     baseModel: requiredString(data, "baseModel", relativePath),
     steps: requiredPositiveInteger(data, "steps", relativePath),
@@ -178,6 +236,251 @@ export function loadModelPreset(
   }
 
   return { preset, absolutePath, relativePath };
+}
+
+export function loadCharacter(
+  projectRoot: string,
+  characterId: string,
+): CharacterRecord {
+  validatePresetId(characterId, "character");
+  const relativePath = `characters/${characterId}/character.json`;
+  const absolutePath = join(projectRoot, relativePath);
+  if (!existsSync(absolutePath)) {
+    throw new CliError(`未知角色 "${characterId}"。未找到 ${relativePath}。`);
+  }
+
+  const data = asObject(readPresetJson<unknown>(projectRoot, relativePath), relativePath);
+  assertKnownKeys(
+    data,
+    new Set([
+      "id",
+      "name",
+      "description",
+      "identityPrompt",
+      "defaultStyle",
+      "references",
+      "defaults",
+      "lora",
+    ]),
+    relativePath,
+  );
+  const id = requiredString(data, "id", relativePath);
+  if (id !== characterId) {
+    throw new CliError(
+      `Invalid ${relativePath}: id "${id}" does not match directory "${characterId}".`,
+    );
+  }
+  const name = data.name === undefined ? id : requiredString(data, "name", relativePath);
+  const identityPrompt = parseIdentityPrompt(data.identityPrompt, `${relativePath}:identityPrompt`);
+  const defaultStyle =
+    data.defaultStyle === undefined
+      ? null
+      : requiredString(data, "defaultStyle", relativePath);
+  if (defaultStyle) {
+    validatePresetId(defaultStyle, "style");
+  }
+  const references = optionalStringArray(data.references, "references", relativePath);
+  const defaults = parseGenerationDefaults(data.defaults, `${relativePath}:defaults`);
+  const lora = optionalLoraList(data.lora, `${relativePath}:lora`);
+  const directory = join(projectRoot, "characters", characterId);
+  const referencePaths = references.map((reference) => {
+    const expanded = expandHome(reference);
+    return isAbsolute(expanded) ? resolve(expanded) : resolve(directory, expanded);
+  });
+
+  return {
+    character: {
+      id,
+      name,
+      identityPrompt,
+      defaultStyle,
+      references,
+      defaults,
+      lora,
+    },
+    projectRoot,
+    absolutePath,
+    relativePath,
+    directory,
+    referencePaths,
+  };
+}
+
+export function listCharacters(projectRoot: string): CharacterRecord[] {
+  const charactersDirectory = join(projectRoot, "characters");
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(charactersDirectory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  return entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .filter((id) => existsSync(join(charactersDirectory, id, "character.json")))
+    .sort()
+    .map((id) => loadCharacter(projectRoot, id));
+}
+
+export function validateCharacterRecord(record: CharacterRecord): string[] {
+  const errors: string[] = [];
+  if (record.character.identityPrompt.trim() === "") {
+    errors.push("identityPrompt 不能为空。");
+  }
+  if (record.character.defaultStyle) {
+    try {
+      loadStylePreset(record.projectRoot, record.character.defaultStyle);
+    } catch (error) {
+      errors.push(`defaultStyle 无效：${errorMessage(error)}`);
+    }
+  }
+  if (record.character.defaults.model) {
+    try {
+      validatePresetId(record.character.defaults.model, "model");
+      loadModelPreset(record.projectRoot, record.character.defaults.model);
+    } catch (error) {
+      errors.push(`defaults.model 无效：${errorMessage(error)}`);
+    }
+  }
+  for (let index = 0; index < record.referencePaths.length; index += 1) {
+    const referencePath = record.referencePaths[index]!;
+    if (!existsSync(referencePath)) {
+      errors.push(`references[${index}] 文件不存在：${referencePath}`);
+      continue;
+    }
+    try {
+      if (!statSync(referencePath).isFile()) {
+        errors.push(`references[${index}] 不是普通文件：${referencePath}`);
+      }
+    } catch (error) {
+      errors.push(`references[${index}] 无法读取：${errorMessage(error)}`);
+    }
+  }
+  record.character.lora.forEach((entry, index) => {
+    const loraError = validateLoraEntry(entry, record.directory);
+    if (loraError) {
+      errors.push(`lora[${index}] 无效：${loraError}`);
+    }
+  });
+  return errors;
+}
+
+export function loadRecipe(projectRoot: string, recipeId: string): RecipeRecord {
+  validatePresetId(recipeId, "recipe");
+  const relativePath = `presets/recipes/${recipeId}.json`;
+  const absolutePath = join(projectRoot, relativePath);
+  if (!existsSync(absolutePath)) {
+    throw new CliError(`未知配方 "${recipeId}"。未找到 ${relativePath}。`);
+  }
+
+  const data = asObject(readPresetJson<unknown>(projectRoot, relativePath), relativePath);
+  assertKnownKeys(
+    data,
+    new Set([
+      "id",
+      "name",
+      "description",
+      "style",
+      "character",
+      "prompt",
+      "scene",
+      "action",
+      "emotion",
+      "camera",
+      "instruction",
+      "inputs",
+      "references",
+      "defaults",
+      "lora",
+    ]),
+    relativePath,
+  );
+  const id = requiredString(data, "id", relativePath);
+  if (id !== recipeId) {
+    throw new CliError(
+      `Invalid ${relativePath}: id "${id}" does not match filename "${recipeId}".`,
+    );
+  }
+  const style = optionalString(data, "style", relativePath);
+  const character = optionalString(data, "character", relativePath);
+  if (style) {
+    validatePresetId(style, "style");
+  }
+  if (character) {
+    validatePresetId(character, "character");
+  }
+  const inputs = optionalStringArray(data.inputs, "inputs", relativePath);
+  const legacyReferences = optionalStringArray(data.references, "references", relativePath);
+  return {
+    recipe: {
+      id,
+      name: data.name === undefined ? id : requiredString(data, "name", relativePath),
+      description:
+        data.description === undefined
+          ? ""
+          : requiredString(data, "description", relativePath),
+      style,
+      character,
+      prompt: optionalString(data, "prompt", relativePath),
+      scene: optionalString(data, "scene", relativePath),
+      action: optionalString(data, "action", relativePath),
+      emotion: optionalString(data, "emotion", relativePath),
+      camera: optionalString(data, "camera", relativePath),
+      instruction: optionalString(data, "instruction", relativePath),
+      inputs: [...inputs, ...legacyReferences],
+      defaults: parseGenerationDefaults(data.defaults, `${relativePath}:defaults`),
+      lora: optionalLoraList(data.lora, `${relativePath}:lora`),
+    },
+    absolutePath,
+    relativePath,
+  };
+}
+
+export function listRecipes(projectRoot: string): RecipeRecord[] {
+  const recipesDirectory = join(projectRoot, "presets", "recipes");
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(recipesDirectory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .map((entry) => entry.name.slice(0, -".json".length))
+    .sort()
+    .map((id) => loadRecipe(projectRoot, id));
+}
+
+function validateLoraEntry(entry: string, baseDirectory: string): string | null {
+  const colon = entry.lastIndexOf(":");
+  let rawPath = entry.trim();
+  if (colon > 0) {
+    const maybeScale = entry.slice(colon + 1);
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(maybeScale)) {
+      const scale = Number(maybeScale);
+      if (!Number.isFinite(scale) || scale < 0) {
+        return `scale 必须是非负数字：${entry}`;
+      }
+      rawPath = entry.slice(0, colon).trim();
+    }
+  }
+  if (!rawPath) {
+    return "路径不能为空。";
+  }
+  const expanded = expandHome(rawPath);
+  const localPath = isAbsolute(expanded) ? resolve(expanded) : resolve(baseDirectory, expanded);
+  const looksLikeRepo = /^[^/]+\/[^/]+$/.test(rawPath) && !rawPath.endsWith(".safetensors");
+  if (looksLikeRepo) {
+    return null;
+  }
+  if (!existsSync(localPath)) {
+    return `本地文件不存在：${localPath}`;
+  }
+  if (!statSync(localPath).isFile()) {
+    return `路径不是普通文件：${localPath}`;
+  }
+  return null;
 }
 
 export function loadStylePreset(
@@ -260,17 +563,19 @@ export function assertLocalModelDirectory(resolution: ResolvedModelDirectory): v
   if (!isDirectory) {
     const sourceHint =
       resolution.source === "environment"
-        ? "FLUX_WORKFLOW_MODEL_DIR points to a missing directory"
-        : "place the local Q4 model directory there";
+        ? "FLUX_WORKFLOW_MODEL_DIR 指向了不存在的目录"
+        : "请把本地 Q4 模型目录放到这里";
     throw new CliError(
-      `Local model directory not found: ${resolution.resolvedPath} (${sourceHint}). ` +
-        "Set FLUX_WORKFLOW_MODEL_DIR to an existing local model directory or populate models/flux2-klein-4b-q4/. " +
-        "The CLI does not download model weights.",
+      `本地模型目录不存在：${resolution.resolvedPath}（${sourceHint}）。` +
+        "请设置 FLUX_WORKFLOW_MODEL_DIR 指向现有目录，或填充 models/flux2-klein-4b-q4/；CLI 不会自动下载模型权重。",
     );
   }
 }
 
-export function validatePresetId(value: string, kind: "model" | "style"): void {
+export function validatePresetId(
+  value: string,
+  kind: "model" | "style" | "character" | "recipe",
+): void {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) {
     throw new CliError(
       `Invalid ${kind} id "${value}". Use lowercase letters, digits, and single hyphens.`,
@@ -356,4 +661,107 @@ function requiredSafeFilename(
     throw new CliError(`Invalid ${label}: "${key}" must be a filename without directory separators.`);
   }
   return value;
+}
+
+function parseIdentityPrompt(value: unknown, label: string): string {
+  if (value === undefined) {
+    return "";
+  }
+  if (typeof value !== "string") {
+    throw new CliError(`Invalid ${label}: expected a string.`);
+  }
+  return value;
+}
+
+function optionalString(
+  data: Record<string, unknown>,
+  key: string,
+  label: string,
+): string | null {
+  const value = data[key];
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new CliError(`Invalid ${label}: "${key}" must be a non-empty string when provided.`);
+  }
+  return value.trim();
+}
+
+function optionalStringArray(
+  value: unknown,
+  key: string,
+  label: string,
+): string[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.trim() === "")) {
+    throw new CliError(`Invalid ${label}: "${key}" must be an array of non-empty strings.`);
+  }
+  return value.map((item) => (item as string).trim());
+}
+
+function optionalLoraList(value: unknown, label: string): string[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    return [value.trim()];
+  }
+  if (Array.isArray(value) && value.every((item) => typeof item === "string" && item.trim() !== "")) {
+    return value.map((item) => (item as string).trim());
+  }
+  throw new CliError(`Invalid ${label}: expected "path:scale", a string, or an array of strings.`);
+}
+
+function parseGenerationDefaults(value: unknown, label: string): GenerationDefaultsPreset {
+  if (value === undefined) {
+    return {};
+  }
+  const data = asObject(value, label);
+  assertKnownKeys(
+    data,
+    new Set(["model", "size", "width", "height", "seed", "steps", "guidance"]),
+    label,
+  );
+  const defaults: GenerationDefaultsPreset = {};
+  if (data.model !== undefined) {
+    defaults.model = requiredString(data, "model", label);
+  }
+  if (data.size !== undefined) {
+    const size = requiredString(data, "size", label);
+    if (size !== "portrait" && size !== "landscape" && size !== "square") {
+      throw new CliError(`Invalid ${label}: "size" must be portrait, landscape, or square.`);
+    }
+    defaults.size = size;
+  }
+  if (data.width !== undefined) {
+    defaults.width = requiredPositiveInteger(data, "width", label);
+  }
+  if (data.height !== undefined) {
+    defaults.height = requiredPositiveInteger(data, "height", label);
+  }
+  if (data.seed !== undefined) {
+    defaults.seed = requiredNonNegativeInteger(data, "seed", label);
+  }
+  if (data.steps !== undefined) {
+    defaults.steps = requiredPositiveInteger(data, "steps", label);
+  }
+  if (data.guidance !== undefined) {
+    defaults.guidance = requiredNonNegativeNumber(data, "guidance", label);
+  }
+  return defaults;
+}
+
+function assertKnownKeys(
+  data: Record<string, unknown>,
+  allowed: Set<string>,
+  label: string,
+): void {
+  for (const key of Object.keys(data)) {
+    if (!allowed.has(key)) {
+      throw new CliError(`Invalid ${label}: unknown field "${key}".`);
+    }
+  }
 }

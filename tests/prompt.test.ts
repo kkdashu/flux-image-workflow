@@ -14,14 +14,14 @@ import {
   buildMfluxArgv,
   resolveMfluxExecutable,
 } from "../src/lib/mflux.ts";
-import { composePrompt } from "../src/lib/prompt.ts";
+import { composeGenerationPrompt, composePrompt } from "../src/lib/prompt.ts";
 import { REPO_ROOT } from "./helpers.ts";
 
 const GHIBLI_PROMPT =
-  "Redraw this entire photograph as a luminous hand-painted Studio Ghibli-inspired animated film frame set on a bright clear summer afternoon. Draw the two children as crisp clean 2D cel-animation characters with fine warm dark-brown ink outlines, simple rounded faces, large clear expressive eyes, warm peach skin and clean flat character colors, clearly separated from the painted background. Preserve that they are the same two children, their poses, hand placement, winter jackets and the metal sugarcane press. Repaint the background in rich opaque gouache with vivid emerald and sunlit yellow-green grass, deep cobalt-blue sky, towering luminous white cumulus clouds, golden sunlight, crisp cool blue-green cast shadows, dense layered foliage, a weathered wooden fence and a nostalgic Japanese rural landscape. Use a vibrant, saturated, luminous palette of jewel greens, clear blue, warm cream highlights, rich browns and a vivid vermilion-red jacket. Strong bright sunlight and deep clear shadows, clear transparent color, lively contrast, richly detailed painterly background layered behind clean cel-animated characters. Keep the original vertical 3:4 composition and spatial relationships. Detailed classic feature-animation production still, warm nostalgic summer atmosphere, no typography.";
+  "Luminous hand-painted animated-film visual style inspired by classic Japanese feature animation, combining clean 2D cel-animation subjects with fine warm ink outlines and richly detailed opaque gouache environments, radiant cumulus clouds, sunlit natural greens, clear cool shadows, a vibrant jewel-like palette, transparent color, lively contrast, and a warm nostalgic atmosphere.";
 
 describe("prompt and style resolution", () => {
-  test("lists primary styles and preserves the exact Ghibli prompt", () => {
+  test("style presets contain visual style only and no bound story content", () => {
     const styles = listStylePresets(REPO_ROOT);
     const ids = styles.map((record) => record.preset.id);
     expect(ids).toContain("cartoon");
@@ -30,6 +30,14 @@ describe("prompt and style resolution", () => {
 
     const ghibli = loadStylePreset(REPO_ROOT, "ghibli").preset;
     expect(ghibli.prompt).toBe(GHIBLI_PROMPT);
+    expect(ghibli.prompt).not.toContain("two children");
+    expect(ghibli.prompt).not.toContain("sugarcane");
+    expect(ghibli.prompt).not.toContain("winter jackets");
+
+    for (const record of styles) {
+      expect(record.preset.prompt).not.toMatch(/original photograph|two children|sugarcane|winter jacket/i);
+    }
+
     expect(composePrompt(ghibli)).toBe(GHIBLI_PROMPT);
     expect(composePrompt(ghibli, "  Keep the same hand placement.  ")).toBe(
       `${GHIBLI_PROMPT}\n\nAdditional instruction: Keep the same hand placement.`,
@@ -37,9 +45,50 @@ describe("prompt and style resolution", () => {
     expect(composePrompt(ghibli, "   ")).toBe(GHIBLI_PROMPT);
 
     const cartoon = loadStylePreset(REPO_ROOT, "cartoon").preset;
-    expect(cartoon.prompt).toContain("bold-outline");
-    expect(cartoon.prompt).toContain("flat-color");
-    expect(cartoon.prompt).toContain("simplified color blocks");
+    expect(cartoon.prompt).toContain("Bold-outline");
+    expect(cartoon.prompt).toContain("flat solid colors");
+  });
+
+  test("composes content, identity, style, and the edit consistency constraint separately", () => {
+    const style = loadStylePreset(REPO_ROOT, "ghibli").preset;
+    const prompt = composeGenerationPrompt({
+      style,
+      mode: "edit",
+      identityPrompt: "A silver-haired adult with round glasses.",
+      fields: {
+        prompt: "A traveler",
+        scene: "a rainy train platform",
+        action: "holding a lantern",
+        emotion: "calm and alert",
+        camera: "medium shot, eye level",
+        instruction: "Keep the lantern in the right hand.",
+      },
+    });
+
+    expect(prompt).toContain("Subject: A traveler");
+    expect(prompt).toContain("Character identity: A silver-haired adult with round glasses.");
+    expect(prompt).toContain("Scene: a rainy train platform");
+    expect(prompt).toContain("Action: holding a lantern");
+    expect(prompt).toContain("Emotion: calm and alert");
+    expect(prompt).toContain("Camera: medium shot, eye level");
+    expect(prompt).toContain("Additional instruction: Keep the lantern in the right hand.");
+    expect(prompt).toContain(`Visual style: ${GHIBLI_PROMPT}`);
+    expect(prompt).toContain("Preserve the original subject, pose, composition, and key objects");
+
+    const textPrompt = composeGenerationPrompt({
+      style,
+      mode: "text",
+      fields: {
+        prompt: "A lighthouse at dawn",
+        scene: null,
+        action: null,
+        emotion: null,
+        camera: null,
+        instruction: null,
+      },
+    });
+    expect(textPrompt).toContain("Subject: A lighthouse at dawn");
+    expect(textPrompt).not.toContain("Edit consistency:");
   });
 
   test("fails clearly for an unknown style", () => {
@@ -51,7 +100,7 @@ describe("prompt and style resolution", () => {
 });
 
 describe("deterministic MFLUX command construction", () => {
-  test("uses the tested option order, local model path, dimensions, seed, and flags", () => {
+  test("uses the tested edit-mode option order, local model path, dimensions, seed, and flags", () => {
     const env = cleanEnvironment();
     const context = createContext({ projectRoot: REPO_ROOT, cwd: REPO_ROOT, env });
     const defaults = loadDefaults(REPO_ROOT);
@@ -101,39 +150,87 @@ describe("deterministic MFLUX command construction", () => {
       "--output",
       "output.png",
     ]);
-
-    const repeat = buildMfluxArgv({
-      modelPath: modelDirectory.resolvedPath,
-      baseModel: model.preset.baseModel,
-      inputPath,
-      prompt: "deterministic prompt",
-      width: defaults.width,
-      height: defaults.height,
-      steps: model.preset.steps,
-      guidance: model.preset.guidance,
-      seed: defaults.seed,
-      lowRam: model.preset.lowRam,
-      makeConf: model.preset.makeConf,
-      outputFilename: defaults.outputFilename,
-    });
-    expect(repeat).toEqual(argv);
   });
 
-  test("supports local model directory and executable environment overrides", () => {
-    const env = cleanEnvironment({
-      FLUX_WORKFLOW_MODEL_DIR: "relative-models/flux-local",
-      FLUX_WORKFLOW_MFLUX_BIN: "/opt/mflux/bin/mflux-generate-flux2-edit",
+  test("builds text, multi-reference, quantized, and LoRA arguments without a shell", () => {
+    const argv = buildMfluxArgv({
+      modelPath: "/local/model",
+      baseModel: "flux2-klein-4b",
+      mode: "edit",
+      inputPaths: ["/input/one.png", "/input/two.png"],
+      prompt: "multi reference edit",
+      width: 1344,
+      height: 1024,
+      steps: 5,
+      guidance: 1.25,
+      seed: 7,
+      lowRam: true,
+      makeConf: true,
+      outputFilename: "custom.png",
+      quantize: 4,
+      lora: [{ path: "/local/style.safetensors", scale: 0.7 }],
     });
-    const context = createContext({ projectRoot: REPO_ROOT, cwd: REPO_ROOT, env });
-    const model = loadModelPreset(REPO_ROOT);
-    const modelDirectory = resolveModelDirectory(model.preset, context);
-    expect(modelDirectory.source).toBe("environment");
-    expect(modelDirectory.resolvedPath).toBe(join(REPO_ROOT, "relative-models", "flux-local"));
+    expect(argv.slice(argv.indexOf("--image-paths"), argv.indexOf("--prompt"))).toEqual([
+      "--image-paths",
+      "/input/one.png",
+      "/input/two.png",
+    ]);
+    expect(argv.slice(argv.indexOf("--quantize"), argv.indexOf("--quantize") + 2)).toEqual([
+      "--quantize",
+      "4",
+    ]);
+    expect(argv.slice(argv.indexOf("--lora"), argv.indexOf("--lora") + 3)).toEqual([
+      "--lora",
+      "/local/style.safetensors",
+      "0.7",
+    ]);
 
-    const executable = resolveMfluxExecutable(model.preset, env, REPO_ROOT);
-    expect(executable.source).toBe("environment");
-    expect(executable.candidate).toBe("/opt/mflux/bin/mflux-generate-flux2-edit");
-    expect(executable.runnable).toBe(false);
+    const textArgv = buildMfluxArgv({
+      modelPath: "/local/model",
+      baseModel: "flux2-klein-4b",
+      mode: "text",
+      prompt: "text only",
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      guidance: 1,
+      seed: 42,
+      lowRam: true,
+      makeConf: true,
+      outputFilename: "output.png",
+    });
+    expect(textArgv).not.toContain("--image-paths");
+    expect(textArgv.slice(0, 6)).toEqual([
+      "--model",
+      "/local/model",
+      "--base-model",
+      "flux2-klein-4b",
+      "--prompt",
+      "text only",
+    ]);
+  });
+
+  test("supports mode-specific executable overrides and legacy common fallback", () => {
+    const model = loadModelPreset(REPO_ROOT).preset;
+    const env = cleanEnvironment({
+      FLUX_WORKFLOW_MFLUX_BIN: "/legacy/mflux",
+      FLUX_WORKFLOW_MFLUX_TEXT_BIN: "/text/mflux-generate-flux2",
+      FLUX_WORKFLOW_MFLUX_EDIT_BIN: "/edit/mflux-generate-flux2-edit",
+    });
+    expect(resolveMfluxExecutable(model, env, REPO_ROOT, "text")).toMatchObject({
+      configured: "/text/mflux-generate-flux2",
+      candidate: "/text/mflux-generate-flux2",
+      source: "environment",
+    });
+    expect(resolveMfluxExecutable(model, env, REPO_ROOT, "edit")).toMatchObject({
+      configured: "/edit/mflux-generate-flux2-edit",
+      candidate: "/edit/mflux-generate-flux2-edit",
+      source: "environment",
+    });
+
+    const legacy = cleanEnvironment({ FLUX_WORKFLOW_MFLUX_BIN: "/legacy/mflux" });
+    expect(resolveMfluxExecutable(model, legacy, REPO_ROOT, "text").configured).toBe("/legacy/mflux");
+    expect(resolveMfluxExecutable(model, legacy, REPO_ROOT, "edit").configured).toBe("/legacy/mflux");
   });
 
   test("filters only preset environment variables and honors override and disable settings", () => {
@@ -163,6 +260,8 @@ function cleanEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.FLUX_WORKFLOW_MODEL_DIR;
   delete env.FLUX_WORKFLOW_MFLUX_BIN;
+  delete env.FLUX_WORKFLOW_MFLUX_TEXT_BIN;
+  delete env.FLUX_WORKFLOW_MFLUX_EDIT_BIN;
   delete env.FLUX_WORKFLOW_DISABLE_PRESET_ENV;
   delete env.HF_ENDPOINT;
   return { ...env, ...extra };

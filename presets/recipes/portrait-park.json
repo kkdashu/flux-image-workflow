@@ -1,0 +1,15 @@
+{
+  "id": "portrait-park",
+  "name": "公园人像示例",
+  "description": "演示内容字段、风格与默认参数分离的组合配方。",
+  "style": "ghibli",
+  "prompt": "A natural portrait of an adult",
+  "scene": "a quiet neighborhood park on a clear afternoon",
+  "action": "walking slowly and naturally",
+  "emotion": "calm and quietly cheerful",
+  "camera": "medium shot, eye-level camera",
+  "defaults": {
+    "size": "portrait",
+    "seed": 42
+  }
+}

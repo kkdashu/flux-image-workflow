@@ -58,6 +58,8 @@ export function createTestEnv(
   const clearedKeys = [
     "FLUX_WORKFLOW_ROOT",
     "FLUX_WORKFLOW_MFLUX_BIN",
+    "FLUX_WORKFLOW_MFLUX_TEXT_BIN",
+    "FLUX_WORKFLOW_MFLUX_EDIT_BIN",
     "FLUX_WORKFLOW_MODEL_DIR",
     "FLUX_WORKFLOW_DISABLE_PRESET_ENV",
     "FAKE_MFLUX_FAIL",
@@ -119,6 +121,10 @@ export async function listRunDirectories(projectRoot: string): Promise<string[]>
 
 export async function readJsonFile<T>(filePath: string): Promise<T> {
   return JSON.parse(await readFile(filePath, "utf8")) as T;
+}
+
+export async function writeJsonFile(filePath: string, value: unknown): Promise<void> {
+  await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
 export async function readFakeInvocations(projectRoot: string): Promise<FakeInvocation[]> {
