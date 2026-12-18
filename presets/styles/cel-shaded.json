@@ -1,0 +1,6 @@
+{
+  "id": "cel-shaded",
+  "name": "Cel-shaded (cartoon compatibility alias)",
+  "description": "Compatibility ID for the classic bold-outline, flat-color cartoon preset.",
+  "prompt": "Redraw this entire photograph as a bold-outline, flat-color 2D cel-animation cartoon frame. Preserve the identities, number of subjects, poses, hand placement, spatial relationships and key objects from the original photograph. Use thick clean dark-brown ink outlines, simplified rounded shapes, large clear expressive eyes, warm peach skin, flat solid character colors and crisp hard-edged shadows. Reduce the background to clean simplified color blocks with minimal texture and clear separation between the characters and scenery. Keep the original vertical 3:4 composition, strong readable silhouettes, bright balanced colors, classic feature-animation cartoon production style, no gradients or painterly texture, no typography."
+}

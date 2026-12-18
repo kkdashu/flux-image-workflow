@@ -1,0 +1,19 @@
+{
+  "name": "flux-image-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reproducible local FLUX.2 Klein image-generation workflow built with Bun and MFLUX.",
+  "bin": {
+    "flux-image-workflow": "./src/cli.ts"
+  },
+  "scripts": {
+    "cli": "bun src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "5.9.3"
+  }
+}

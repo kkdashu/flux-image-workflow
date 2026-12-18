@@ -1,0 +1,48 @@
+# Dependencies and local tooling
+/node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+/dist/
+/coverage/
+
+# Downloaded models and model weights
+/models/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.gguf
+*.bin
+
+# Private images and local materials
+/inputs/*
+!/inputs/README.md
+/characters/*
+!/characters/README.md
+/materials/images/
+/materials/*
+!/materials/README.md
+/materials/**/*.png
+/materials/**/*.jpg
+/materials/**/*.jpeg
+/materials/**/*.webp
+/materials/**/*.heic
+/materials/**/*.tif
+/materials/**/*.tiff
+/materials/**/*.bmp
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.heic
+*.tif
+*.tiff
+*.bmp
+
+# Local runs and approvals
+/runs/*
+!/runs/.gitkeep
+/outputs/approved/*
+!/outputs/approved/.gitkeep

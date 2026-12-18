@@ -1,0 +1,18 @@
+{
+  "jobs": [
+    {
+      "style": "cartoon",
+      "input": "materials/source/original-photo.png",
+      "name": "cartoon-test",
+      "seed": 42
+    },
+    {
+      "style": "ghibli",
+      "input": "materials/source/original-photo.png",
+      "name": "ghibli-test",
+      "seed": 42,
+      "steps": 4,
+      "guidance": 1.0
+    }
+  ]
+}
